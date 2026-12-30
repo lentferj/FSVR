@@ -107,6 +107,7 @@ struct Synth {
     void set_threads(int threads);
     int threads() const;
     static int available_cores();               // 0 where the engine has no pool (anything but Linux x86-64)
+    static int auto_threads();                  // what set_threads(0) comes to
     struct Sends { double dry[4], var[4], rev[4]; bool ins[4]; };   // the parts onto the buses, once a call
     fsvr::tonegen::Group group;                // the lane kernel's working set (render_segment)
     void render_serial(float* outL, float* outR, int frames, const Sends& s);

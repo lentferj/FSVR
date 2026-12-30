@@ -54,6 +54,7 @@ public:
     void setThreads(int threads);
     int threads() const;                       // the threads rendering voices now, 1 for the audio thread alone
     static int availableCores();               // the CPUs this process may run on, 0 where setThreads does nothing
+    static int autoThreads();                  // the threads setThreads(0) takes, 1 where it does nothing
 
     // ---- MIDI. One channel message or one complete sysex message per call.
     void sendMidi(const uint8_t* bytes, size_t len);

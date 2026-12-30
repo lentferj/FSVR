@@ -272,6 +272,14 @@ int Synth::available_cores() {
 #endif
 }
 
+int Synth::auto_threads() {
+#if defined(__linux__) && defined(__x86_64__)
+    return VoiceWorkers::resolve(0);
+#else
+    return 1;
+#endif
+}
+
 void Synth::render(float* outL, float* outR, int frames) {
     std::lock_guard<std::mutex> lk(mtx);
     const tuning::NoDenormals flush;

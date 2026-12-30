@@ -88,6 +88,7 @@ void Device::setFxBypass(bool on) { p->s.fxBypass = on; }   // fx_sample crossfa
 void Device::setThreads(int threads) { p->s.set_threads(threads); }
 int Device::threads() const { return p->s.threads(); }
 int Device::availableCores() { return Synth::available_cores(); }
+int Device::autoThreads() { return Synth::auto_threads(); }
 void Device::forceChannel(int channel) { p->s.forceChannel = channel; }
 
 void Device::process(float* outL, float* outR, int n) {
