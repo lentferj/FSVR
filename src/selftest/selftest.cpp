@@ -1761,8 +1761,10 @@ int selftest(Synth& S) {
     // damps them, the mod wheel, and a level edit to a sounding voice. Played again with every unvoiced operator
     // sounding, each at its own register (0, where the walk stands still, to past the rails), skirt and resonance,
     // one following the fundamental and one under a moving frequency EG.
-    { auto play = [](bool serial, int block, bool noise, std::vector<float>& l) {
+    { auto play = [](bool serial, int block, bool noise, std::vector<float>& l, int speed = 0) {
           auto T = std::make_unique<Synth>(); T->serialOnly = serial; init_perf(T->perf);
+          if (speed == 1) { T->gateDb = -90; T->ctlDecimation = 32; }
+          if (speed == 3) { T->gateDb = -72; T->ctlDecimation = 64; T->egDecimation = 8; }
           for (int p = 0; p < 2; p++) {
               Part& pt = T->perf.part[p]; init_default_voice(pt.voice); pt.p[1] = 2; pt.p[4] = 0x10;
               if (!noise) continue;
@@ -1797,7 +1799,19 @@ int selftest(Synth& S) {
           bool same = true;
           for (int block : {1, 7, 64, 250, 256, 1000}) { std::vector<float> got; if (play(false, block, noise, got) != owned || got != ref) same = false; }
           ck(noise ? "segments: with the unvoiced operators sounding too" : "segments: the loop in segments between ticks renders what the serial loop renders, whatever the block size", same);
-      } }
+      }
+#if defined(__linux__) && defined(__x86_64__)
+      if (S.voiceWorkers) {
+          for (int speed : {1, 3}) {
+              std::vector<float> ref, got;
+              const int owned = play(true, 512, true, ref, speed);
+              ck(speed == 1 ? "segments: Good lane groups match the serial loop with voice helpers"
+                            : "segments: Fastest channels match the serial loop with voice helpers",
+                 play(false, 512, true, got, speed) == owned && got == ref);
+          }
+      }
+#endif
+    }
 
     // Bandwidth register 0 freezes the unvoiced walk (cal::WALK_STEP): taken there inside a note it stands still, and the operator is the carrier alone at the level the walk stood at, a pure sine.
     // MEASURED on the FS1R, bandwidth 40 to 0 inside a note is a pure sine within 2 ms.

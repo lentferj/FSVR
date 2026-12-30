@@ -8,7 +8,7 @@ float g_winDC[2][8];           // each window's mean, which a grain under a DC c
 uint16_t g_opMant[1024];       // the phase generator's mantissas (cal.h, op_increment)
 double g_slewN[65];            // 1 - (1 - LEVEL_SLEW_K)^n: the slew's step over a block of n
 
-void init_tables() {
+static void fill_tables() {
     fm::init();
     // floor(2048 * 2^(i / 1024)) (cal.h). The nearest entry to a whole number past i = 0 is 6.8e-4 away (i = 905), so libm's exp2 floors every one the same on every platform.
     for (int i = 0; i < 1024; i++) g_opMant[i] = (uint16_t)std::floor(cal::OP_MANT_ONE * std::exp2(i / 1024.0));
@@ -27,6 +27,11 @@ void init_tables() {
             }
             g_winDC[f][s] = (float)(acc / 1024.0);
         }
+}
+
+void init_tables() {
+    static const bool initialized = (fill_tables(), true);
+    (void)initialized;
 }
 
 // Ours, for a display only: the FS1R has no such readout. Voiced operator v alone, from the same op_sample the channels play, at a nominal 100 Hz with no modulation: n points over two periods, scaled to a peak of 1.

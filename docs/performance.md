@@ -98,7 +98,86 @@ Polyphony is a setting (Options > Special, `docs/Differences.md`): the unit's 32
 
 A lone filtered note at 128 voices costs 1.3 points over its 5.3 % at 32, the first second of six more filter banks: a bank past the second rests once its sixteen slots have had no input, no output, no state and every EG holding for a second (`Filter::Bank::resting`) and wakes on a register write or an input, so eight banks cost two once the machine has settled, and the row's hash is the 32-voice row's. A Vox Morph channel costs 534 cycles a sample at 128 channels against 471 at 32 ((71899 - 3484) / 128 against (18568 - 3484) / 32); the difference is most likely the cache, 840 KB of channel state and 262 KB of segment rows against 210 and 64 KB, which a profile would settle. The mix loop walks the channels that rendered a segment rather than every channel, and the filter input is zeroed for the banks in use only, both Tier A.
 
-So 64 voices of the heaviest patch are about half a P-core and 128 are more than one, at Full and single-threaded; Quality / Speed takes a quarter to a third off (below). Past that the lever is threads, and the code is shaped for them: a channel's segment is a function of its own state and the tick-constant registers, and `render_segment` renders every channel over the segment into its own `chanOut` row before the mix sums the rows in channel order, so the groups can go to a pool while the mix stays serial and the output stays bit-identical at any thread count, provable by `abcheck` and the bench's hashes. What has to change first, read out of the code: `Synth::group` is one lane-kernel scratch and becomes one per worker; `busy[]` is written by every channel (`render.cpp`, `channel.cpp`) and becomes a row per worker; FTZ/DAZ is per thread (`tuning::NoDenormals` sets the caller's MXCSR) and every worker must take the audio thread's; a work item cannot be handed off part way, since the kernel and `render_chan` write the channel as they go, so the barrier has no timeout and a worker that stalls turns the pool off for the instance; a lane that flips mid-segment is re-rendered scalar from the segment's start, so an item is a group and its flipped lanes together; `init_tables()` rewrites the global tables on every `Device` construction and needs a once-only guard. Amdahl at 128 Vox Morph channels with the banks at rest: two threads about 1.9x, four about 3.4x, flat past that; the gate is on work size, since the plug-in splits blocks at every MIDI event. Off by default, since hosts already spread instances over cores; `FSVR_THREADS=N` beside `FSVR_SIMD` so `abcheck --tier A` proves 1, 2 and 4 threads hash alike; the bench to report wall time as well as the cycles summed over every thread, which `QueryThreadCycleTime` on the calling thread does not. The go/no-go was held64-voxmorph-p128 above 50 % with the banks at rest and the mix list in: it reads 108 %.
+So 64 voices of the heaviest patch are about half a P-core and 128 are more than one, at Full and single-threaded; Quality / Speed takes a quarter to a third off (below). The channel work is independent within a segment between control ticks: every channel renders into its own row, and the mix reads the rows in channel order. The worker pool below uses that boundary to shorten the audio callback while preserving the mix order.
+
+## Parallel voice rendering (Linux x86-64 experiment)
+
+### Before
+
+Each FSVR instance rendered its voices, voice filters and effects on the host's audio thread. SIMD already handled groups of voices on that thread; it did not spread an instance across cores. **This matters especially on older multicore CPUs without AVX or AVX2.** On the dual-socket Xeon X5670, FSVR selects its SSE2 kernels, and the Bonus performance Laughing could crackle at Fastest in Element. A native compiler build helped by only a few percent on some patches. Increasing PipeWire-JACK to 512 frames helped, but at Full or Good the single audio thread could still take roughly 15 ms to produce 10.67 ms of audio at 48 kHz.
+
+### Change and audio equivalence
+
+`FSVR_THREADS=2` through `12` sets an opt-in startup limit on Linux x86-64, including the audio thread. It defaults to one and is capped by the process CPU affinity. The pool uses the kernels FSVR already selects at runtime, so it needs neither AVX nor a native build. It is created with the synth, and short segments or light workloads use fewer helpers or stay on the calling thread.
+
+- Helpers take private snapshots of channels and their voice parameters. Full and Good distribute the same whole SIMD groups the single-thread engine uses; Fast and Fastest distribute individual channels through the same scalar renderer. A lane that goes silent during a group retains its original scalar fallback. Each helper uses its own lane scratch and the audio thread's floating-point mode.
+- The audio thread accepts only completed results; it renders any unfinished work from the original channel state. It never waits for a helper, and a late result cannot overwrite the live state. The mix still sums channels in the original order, and the filters and effects still run on the audio thread. There is no added buffer.
+- Shared tone-generator tables initialize once, before use, so creating another synth cannot rewrite tables while a helper is reading them. The per-sample reference (`FSVR_RENDER=serial`) stays on the calling thread.
+
+### Verification
+
+The checks distinguish **bit-identical renders** from **real-time performance**:
+
+| Check | What was verified |
+|---|---|
+| `tests/abcheck.py --factory --tier A` | All 19 fixed render cases and the Fat Line demo were compared sample by sample as 16-bit PCM. The comparisons are the original engine against the new build at one thread, then the new build at one against six threads. Each case was Tier A: zero samples changed. |
+| Same-preset float hashes | On the same build, one and six threads produced matching hashes of both stereo channels of Laughing at **each** setting: Full, Good, Fast, and Fastest. The test used recurring 12-note chords with FX on. The Fastest core-count sweep likewise matched at every tested count, with FX on and bypassed compared separately. |
+| CTest with `FSVR_THREADS=6` | All eight checks: `engine`, `engine-sse2`, `dsp`, `dsp-sse2`, `isa`, `skin`, `plugin`, and `gui`. The engine self-check compares the helpers to the per-sample reference through release tails, voice stealing and edits, including Good's lane groups and Fastest's scalar channels. DSP checks pin the existing filter and effect output. |
+| `tests/regress.py --factory`, `tests/check_formant.py`, `tests/check_presets.py` | The render fingerprints, formant checks, and bundled preset data checks passed. |
+| Live Linux VST3 | Element under tuslauncher loaded the six-thread build on one socket. Laughing played at Full with FX on; ordinary presets at their original release settings kept up at 32-voice polyphony in the live test. |
+
+To repeat the portable checks on Linux, initialize the `synp` submodule and build the VST3 and test targets. The original source baseline for this branch is `a362d93`:
+
+```sh
+git submodule update --init
+cmake -S . -B build/voice-validation -DFSVR_BUILD_PLUGIN=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build/voice-validation --target fsvr_vst3 fsvr_render engine_selftest dsp_check check_plugin check_gui
+FSVR_THREADS=1 python3 tests/abcheck.py --build-base a362d93 --factory
+FSVR_THREADS=1 python3 tests/abcheck.py --exe "$PWD/bin/fsvr_render" --factory \
+  --save build/ab/voices-1 --ref build/ab/a362d93 --tier A
+FSVR_THREADS=6 python3 tests/abcheck.py --exe "$PWD/bin/fsvr_render" --factory \
+  --save build/ab/voices-6 --ref build/ab/voices-1 --tier A
+FSVR_THREADS=6 ctest --test-dir build/voice-validation --output-on-failure
+FSVR_THREADS=6 python3 tests/regress.py --factory
+python3 tests/check_formant.py
+python3 tests/check_presets.py
+```
+
+### Performance results
+
+On a Xeon X5670, with Yamaha FS1R (Bonus) / Synth Pad / Laughing at Fastest, `perf` attributed 70% of sampled cycles to `render_chan` with effects and 83% with effects bypassed. A separate PipeWire-JACK graph ran the engine at 48 kHz / 512 frames, with recurring chords and overlapping releases. In the first (two-core) prototype, the baseline was pinned to one core, the helper build to two cores on the same socket. Each run processed 640 blocks. Ranges are from two alternating rounds; the 16-note case ran once.
+
+| Laughing | Baseline p50 / p99 | Two cores p50 / p99 | Blocks over 10.67 ms |
+|---|---:|---:|---:|
+| 8 notes, FX on | 9.73 / 9.99–10.00 ms | 6.68–6.82 / 9.15–9.45 ms | 0 → 0 in both rounds |
+| 8 notes, FX bypassed | 8.28 / 8.52–8.55 ms | 5.18–5.94 / 7.03–7.96 ms | 0 → 0 in both rounds |
+| 16 notes, FX on | 10.09 / 10.52 ms | 7.29 / 8.93 ms | 5 → 0 |
+| 16 notes, FX bypassed | 8.60 / 9.03 ms | 5.76 / 8.77 ms | 0 → 0 |
+
+Both builds produced the same floating-point audio hashes in every comparison. The isolated graph reported no xruns in either build; the block times measure the available headroom, not the dropout rate in a live session.
+
+With the multi-helper build, Laughing played recurring 12-note chords at Fastest on the same machine and graph, reaching 32 active channels with overlapping releases. The audio callback stayed on core 10; the 1–6 core runs kept the process on that socket and the 12-core runs used both sockets. The ranges are from two rounds of 640 blocks per setting, the second run in reverse core-count order.
+
+| Cores available | FX on p50 / p99 | FX bypassed p50 / p99 |
+|---:|---:|---:|
+| 1 | 10.02 / 10.35–10.44 ms | 8.49–8.51 / 8.82–8.85 ms |
+| 2 | 6.87–6.97 / 8.07–8.40 ms | 5.12–5.92 / 6.12–6.97 ms |
+| 4 | 5.04–5.55 / 6.42–6.61 ms | 3.48–4.15 / 4.76–5.30 ms |
+| 6 | 4.62–4.77 / 5.47–5.55 ms | 3.16–3.46 / 4.16–4.18 ms |
+| 12 | 4.29–4.36 / 4.66–4.76 ms | 2.78 / 3.19–3.26 ms |
+
+Every helper accumulated CPU time, including the eleven in the 12-core run. No measured block exceeded 10.67 ms, the graph reported no xruns, and the floating-point audio hash matched across every core count at each FX setting.
+
+With the lane groups dispatched to helpers as well, the same Laughing test with FX on ran at Full and Good on one X5670 socket. Two rounds alternated the previous single-audio-thread build and six threads, 480 blocks each at 48 kHz / 512 frames:
+
+| Quality | Previous p50 / p99 | Six cores p50 / p99 | Blocks over 10.67 ms, each round |
+|---|---:|---:|---:|
+| Full | 14.54–14.55 / 15.21 ms | 5.97–5.99 / 7.06–7.07 ms | 479 → 0 |
+| Good | 14.54–14.56 / 15.17–15.18 ms | 5.95–5.96 / 6.97–7.15 ms | 479 → 0 |
+
+Both settings produced matching floating-point audio hashes across builds. The test recorded wall time inside the callback; the isolated graph did not report xruns even when that time exceeded a buffer period.
+
+The pool does not raise the polyphony setting or change which voices are reused. The Seeker has two filtered layers; with Filter on Every Voice enabled and release maxed, successive four-note chords filled the extra slots at 64 or 96 polyphony and could still exceed the 512-frame budget at Full. That is a different workload from playing the original presets at 32.
 
 ## The effects bypass (2026-12-18)
 

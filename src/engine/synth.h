@@ -98,6 +98,10 @@ struct Synth {
     static const int SEG_MAX = 256;            // a segment is at most a tick's 249.6 samples
     bool serialOnly = false;
     double chanOut[MAX_CHAN][SEG_MAX];
+#if defined(__linux__) && defined(__x86_64__)
+    struct VoiceWorkers;
+    std::unique_ptr<VoiceWorkers> voiceWorkers;
+#endif
     struct Sends { double dry[4], var[4], rev[4]; bool ins[4]; };   // the parts onto the buses, once a call
     fsvr::tonegen::Group group;                // the lane kernel's working set (render_segment)
     void render_serial(float* outL, float* outR, int frames, const Sends& s);
@@ -107,7 +111,8 @@ struct Synth {
     float lastL = 0, lastR = 0; int quiet = 0; bool asleep = false;
     float partPeak[4] = {};   // ours, for a meter: each part's bus peak since Device::levels took it; the render never reads it
 
-    Synth() { init_perf(perf); init_system(); for (int c = 0; c < NCHAN; c++) seed_unvoiced(ch[c], c); fx_load((uint8_t*)&perf); if (const char* r = getenv("FSVR_RENDER")) serialOnly = !strcmp(r, "serial"); }
+    Synth();
+    ~Synth();
     void init_system();
     static inline double sendlvl(int v) { return db2lin(-LEVEL_DB * SENDTAB[clampi(v, 0, 127)]); }
 

@@ -140,6 +140,10 @@ add_library(fsvrLib STATIC
     src/selftest/patchfiles.cpp)
 target_include_directories(fsvrLib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(fsvrLib PUBLIC vop3host synp)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  find_package(Threads REQUIRED)
+  target_link_libraries(fsvrLib PRIVATE Threads::Threads)
+endif()
 # The sample loop's maths backend, src/math/fastmath.h: LUT (the default, and the fastest measured), RAW
 # (libm, kept for A/B renders), CORDIC, or HYBRID, where the table seeds a short CORDIC rotation.
 set(FSVR_MATH "LUT" CACHE STRING "fastmath backend: RAW, LUT, CORDIC or HYBRID")

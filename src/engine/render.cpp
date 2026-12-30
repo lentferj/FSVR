@@ -1,6 +1,225 @@
 // engine/render.cpp - the sample loop: channels, filter voices, part buses, effects.
 #include "engine/synth.h"
 
+#if defined(__linux__) && defined(__x86_64__)
+#include <atomic>
+#include <cerrno>
+#include <sched.h>
+#include <semaphore.h>
+#include <system_error>
+#include <thread>
+#include <type_traits>
+
+// Helpers own snapshots of individual channels or whole lane groups. If they miss the handoff,
+// the audio thread can render the originals without waiting or touching the helpers' state.
+struct Synth::VoiceWorkers {
+    static constexpr int maxThreads = 12;   // audio thread included
+    static_assert(std::is_trivially_copyable_v<Chan> && std::is_trivially_copyable_v<Voice>);
+
+    struct Worker {
+        struct Work {
+            int index, lanes, until;
+            Chan channel;
+            double out[SEG_MAX];
+            bool busy[SEG_MAX];
+        };
+        std::vector<Work> work;
+        const fsvr::TgKernels* kernel;
+        fsvr::tonegen::Group group;
+        Voice voices[4];
+        bool fseq[4];
+        int count, frames, ctlDecimation, egDecimation;
+        uint64_t ctlSerial;
+        long long now;
+        double gateDb;
+        unsigned mxcsr;
+        sem_t wake;
+        std::atomic<bool> finished{true}, cancelled{false}, stopping{false};
+        std::atomic<int> completed{0};
+        std::thread thread;
+
+        explicit Worker(int capacity) : work(capacity) {
+            if (sem_init(&wake, 0, 0) != 0) throw std::system_error(errno, std::generic_category());
+            try {
+                thread = std::thread([this] { run(); });
+            } catch (...) {
+                sem_destroy(&wake);
+                throw;
+            }
+        }
+
+        ~Worker() {
+            stopping.store(true, std::memory_order_release);
+            sem_post(&wake);
+            thread.join();
+            sem_destroy(&wake);
+        }
+
+        void prepare(const Synth& s, int n, const fsvr::TgKernels* lanes) {
+            count = 0;
+            kernel = lanes;
+            frames = n;
+            ctlDecimation = s.ctlDecimation;
+            egDecimation = s.egDecimation;
+            ctlSerial = s.ctlSerial;
+            now = s.now;
+            gateDb = s.gateDb;
+            mxcsr = _mm_getcsr();
+            group.gateDb = gateDb;
+            group.ctlDecimation = ctlDecimation;
+            group.ctlSerial = ctlSerial;
+            group.now = now;
+            for (int p = 0; p < 4; ++p) {
+                std::memcpy(&voices[p], &s.perf.part[p].voice, sizeof(Voice));
+                fseq[p] = s.fseq_on(p);
+            }
+        }
+
+        bool assign(const Synth& s, const int* channels, int lanes) {
+            if (count + lanes > (int)work.size()) return false;
+            work[count].lanes = lanes;
+            for (int l = 0; l < lanes; ++l) {
+                Work& job = work[count++];
+                job.index = channels[l];
+                std::memcpy(&job.channel, &s.ch[job.index], sizeof(Chan));
+            }
+            return true;
+        }
+
+        void start() {
+            completed.store(0, std::memory_order_relaxed);
+            cancelled.store(false, std::memory_order_relaxed);
+            finished.store(false, std::memory_order_relaxed);
+            sem_post(&wake);
+        }
+
+        void render(Work* jobs, int lanes) {
+            if (kernel) {
+                group.lanes = lanes;
+                for (int l = 0; l < lanes; ++l) {
+                    Work& job = jobs[l];
+                    group.chan[l] = &job.channel;
+                    group.voice[l] = &voices[job.channel.part];
+                    group.fseq[l] = fseq[job.channel.part];
+                    group.out[l] = job.out;
+                }
+                kernel->render_group(group, frames);
+            }
+            for (int l = 0; l < lanes; ++l) {
+                Work& job = jobs[l];
+                const bool kept = kernel && group.flipAt[l] < 0;
+                std::fill_n(job.busy, frames, kept);
+                const int part = job.channel.part;
+                job.until = kept ? frames : render_chan_block(job.channel, voices[part], fseq[part], gateDb,
+                    ctlDecimation, egDecimation, ctlSerial, now, job.out, job.busy, frames);
+            }
+        }
+
+        void run() {
+            for (;;) {
+                int result;
+                do { result = sem_wait(&wake); } while (result == -1 && errno == EINTR);
+                if (result != 0 || stopping.load(std::memory_order_acquire)) return;
+                _mm_setcsr(mxcsr);
+                for (int k = 0; k < count && !cancelled.load(std::memory_order_acquire);) {
+                    const int lanes = work[k].lanes;
+                    render(&work[k], lanes);
+                    k += lanes;
+                    completed.store(k, std::memory_order_release);
+                }
+                finished.store(true, std::memory_order_release);
+            }
+        }
+    };
+
+    std::vector<std::unique_ptr<Worker>> workers;
+    Worker* active[maxThreads - 1];
+    int activeCount = 0;
+
+    static int requestedThreads() {
+        const char* setting = getenv("FSVR_THREADS");
+        if (!setting) return 1;
+        char* end;
+        const long threads = std::strtol(setting, &end, 10);
+        if (*end || threads < 2 || threads > maxThreads) return 1;
+        cpu_set_t cpus;
+        if (sched_getaffinity(0, sizeof(cpus), &cpus) == 0) return std::min((int)threads, CPU_COUNT(&cpus));
+        return (int)threads;
+    }
+
+    explicit VoiceWorkers(int threads) {
+        const int capacity = (MAX_CHAN + threads - 1) / threads + fsvr::tonegen::Group::WMAX - 1;
+        for (int i = 1; i < threads; ++i) workers.push_back(std::make_unique<Worker>(capacity));
+    }
+
+    void start(const Synth& s, int n, const int* order, int size, const fsvr::TgKernels* kernel, bool* assigned) {
+        activeCount = 0;
+        // Keep light patches and short MIDI-split segments on fewer cores.
+        if (size < 8) return;
+        const int width = kernel ? kernel->lanes : 1;
+        // The last single channel in grouped mode stays scalar, as on one core.
+        const int jobs = kernel ? 1 + (size - 2) / width : size;
+        const int limit = std::min({size / 2, size * n / 512, jobs}) - 1;
+        for (const auto& worker : workers) {
+            if (activeCount >= limit) break;
+            if (!worker->finished.load(std::memory_order_acquire)) continue;
+            worker->prepare(s, n, kernel);
+            active[activeCount++] = worker.get();
+        }
+        if (!activeCount) return;
+        for (int i = 0; i < jobs; ++i) {
+            const int worker = i % (activeCount + 1) - 1;
+            if (worker < 0) continue;
+            const int start = i * width;
+            const int lanes = std::min(width, size - start);
+            if (active[worker]->assign(s, order + start, lanes))
+                for (int l = 0; l < lanes; ++l) assigned[order[start + l]] = true;
+        }
+        for (int i = 0; i < activeCount; ++i) active[i]->start();
+    }
+
+    template <class RenderWork>
+    void finish(Synth& s, int n, int* until, bool* busy, const RenderWork& renderWork) {
+        for (int i = 0; i < activeCount; ++i) {
+            Worker& worker = *active[i];
+            worker.cancelled.store(true, std::memory_order_release);
+            // While the caller finishes work from this helper, the other helpers can still finish theirs.
+            const int ready = worker.completed.load(std::memory_order_acquire);
+            for (int k = 0; k < ready; ++k) {
+                const auto& job = worker.work[k];
+                const int c = job.index;
+                std::memcpy(&s.ch[c], &job.channel, sizeof(Chan));
+                until[c] = job.until;
+                std::copy_n(job.out, job.until, s.chanOut[c]);
+                for (int t = 0; t < n; ++t) busy[t] |= job.busy[t];
+            }
+            for (int k = ready; k < worker.count;) {
+                int channels[fsvr::tonegen::Group::WMAX];
+                const int lanes = worker.work[k].lanes;
+                for (int l = 0; l < lanes; ++l) channels[l] = worker.work[k + l].index;
+                renderWork(channels, lanes);
+                k += lanes;
+            }
+        }
+    }
+};
+#endif
+
+Synth::Synth() {
+    init_perf(perf);
+    init_system();
+    for (int c = 0; c < NCHAN; c++) seed_unvoiced(ch[c], c);
+    fx_load((uint8_t*)&perf);
+    if (const char* r = getenv("FSVR_RENDER")) serialOnly = !strcmp(r, "serial");
+#if defined(__linux__) && defined(__x86_64__)
+    if (const int threads = VoiceWorkers::requestedThreads(); !serialOnly && threads > 1) {
+        try { voiceWorkers = std::make_unique<VoiceWorkers>(threads); } catch (const std::system_error&) {}
+    }
+#endif
+}
+
+Synth::~Synth() = default;
+
 void Synth::render(float* outL, float* outR, int frames) {
     std::lock_guard<std::mutex> lk(mtx);
     const tuning::NoDenormals flush;
@@ -41,28 +260,54 @@ void Synth::render_segment(float* outL, float* outR, int n, const Sends& s) {
     bool busy[SEG_MAX] = {};
     int until[MAX_CHAN] = {};                  // the sample a channel rendered up to; 0 for one that was not active
     bool done[MAX_CHAN] = {};
-    const fsvr::TgKernels& K = fsvr::tg_kernels();
-    if (egDecimation == 1) {
-        int order[MAX_CHAN], count = 0;
-        for (int p = 0; p < 4; p++) for (int c = 0; c < nchan; c++) if (ch[c].active && !ch[c].silent && ch[c].part == p) order[count++] = c;
-        for (int i = 0; i + 1 < count; i += K.lanes) {   // a group of one is the scalar loop's
-            fsvr::tonegen::Group& G = group;
-            G.lanes = std::min(K.lanes, count - i);
-            for (int l = 0; l < G.lanes; l++) {
-                const int c = order[i + l];
-                G.chan[l] = &ch[c]; G.voice[l] = &perf.part[ch[c].part].voice; G.fseq[l] = fseq_on(ch[c].part); G.out[l] = chanOut[c];
-            }
-            G.gateDb = gateDb; G.ctlDecimation = ctlDecimation; G.ctlSerial = ctlSerial; G.now = now;
-            K.render_group(G, n);
-            for (int l = 0; l < G.lanes; l++) if (G.flipAt[l] < 0) { until[order[i + l]] = n; done[order[i + l]] = true; }
-        }
-        for (int c = 0; c < nchan; c++) if (done[c]) { for (int t = 0; t < n; t++) busy[t] = true; break; }   // a lane the kernel kept sounded throughout
+    const auto* kernel = egDecimation == 1 ? &fsvr::tg_kernels() : nullptr;
+#if defined(__linux__) && defined(__x86_64__)
+    auto* helpers = voiceWorkers.get();
+#else
+    constexpr bool helpers = false;
+#endif
+    int order[MAX_CHAN], count = 0;
+    if (kernel || helpers) {
+        for (int p = 0; p < 4; p++)
+            for (int c = 0; c < nchan; c++)
+                if (ch[c].active && !ch[c].silent && ch[c].part == p) order[count++] = c;
     }
-    for (int c = 0; c < nchan; c++) {
-        if (done[c]) continue;
+    auto renderChannel = [&](int c) {
         Chan& C = ch[c];
         until[c] = C.active ? render_chan_block(C, perf.part[C.part].voice, fseq_on(C.part), gateDb, ctlDecimation, egDecimation, ctlSerial, now, chanOut[c], busy, n) : 0;
+    };
+    bool groupSounded = false;
+    auto renderWork = [&](const int* channels, int lanes) {
+        if (!kernel) { renderChannel(channels[0]); return; }
+        group.lanes = lanes;
+        for (int l = 0; l < lanes; ++l) {
+            const int c = channels[l];
+            group.chan[l] = &ch[c];
+            group.voice[l] = &perf.part[ch[c].part].voice;
+            group.fseq[l] = fseq_on(ch[c].part);
+            group.out[l] = chanOut[c];
+        }
+        group.gateDb = gateDb; group.ctlDecimation = ctlDecimation; group.ctlSerial = ctlSerial; group.now = now;
+        kernel->render_group(group, n);
+        for (int l = 0; l < lanes; ++l) {
+            const int c = channels[l];
+            if (group.flipAt[l] < 0) { until[c] = n; groupSounded = true; }
+            else renderChannel(c);
+            done[c] = true;
+        }
+    };
+#if defined(__linux__) && defined(__x86_64__)
+    if (helpers) helpers->start(*this, n, order, count, kernel, done);
+#endif
+    if (kernel) {
+        for (int i = 0; i + 1 < count; i += kernel->lanes)
+            if (!done[order[i]]) renderWork(order + i, std::min(kernel->lanes, count - i));
     }
+    for (int c = 0; c < nchan; c++) if (!done[c]) renderChannel(c);
+#if defined(__linux__) && defined(__x86_64__)
+    if (helpers) helpers->finish(*this, n, until, busy, renderWork);
+#endif
+    if (groupSounded) std::fill_n(busy, n, true);
     // The channels that rendered, in channel order, so the sums below are the serial loop's to the bit and a sample
     // does not walk the channels that did not.
     int live[MAX_CHAN], nlive = 0;
