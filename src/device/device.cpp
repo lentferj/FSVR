@@ -85,6 +85,9 @@ int Device::polyphony() const { return p->s.poly; }
 void Device::setBend14(bool on) { p->s.bend14 = on; }
 void Device::setCutoffGlide(bool on) { p->s.cutoffGlide = on; }
 void Device::setFxBypass(bool on) { p->s.fxBypass = on; }   // fx_sample crossfades to it
+void Device::setThreads(int threads) { p->s.set_threads(threads); }
+int Device::threads() const { return p->s.threads(); }
+int Device::availableCores() { return Synth::available_cores(); }
 void Device::forceChannel(int channel) { p->s.forceChannel = channel; }
 
 void Device::process(float* outL, float* outR, int n) {

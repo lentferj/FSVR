@@ -1761,8 +1761,10 @@ int selftest(Synth& S) {
     // damps them, the mod wheel, and a level edit to a sounding voice. Played again with every unvoiced operator
     // sounding, each at its own register (0, where the walk stands still, to past the rails), skirt and resonance,
     // one following the fundamental and one under a moving frequency EG.
-    { auto play = [](bool serial, int block, bool noise, std::vector<float>& l, int speed = 0) {
+    // With voice helpers (render.cpp) it must render the same again, a thread count fixed or changed between blocks.
+    { auto play = [](bool serial, int block, bool noise, std::vector<float>& l, int speed = 0, int threads = 1, bool change = false) {
           auto T = std::make_unique<Synth>(); T->serialOnly = serial; init_perf(T->perf);
+          T->set_threads(serial ? 1 : threads);
           if (speed == 1) { T->gateDb = -90; T->ctlDecimation = 32; }
           if (speed == 3) { T->gateDb = -72; T->ctlDecimation = 64; T->egDecimation = 8; }
           for (int p = 0; p < 2; p++) {
@@ -1780,7 +1782,14 @@ int selftest(Synth& S) {
           T->perf.part[1].p[7] = 1; write_param(*T, 0x41, 0, 0x2C, 20);
           const int total = SR * 2; l.assign(total, 0.f); std::vector<float> r(total);
           int done = 0;
-          auto play_to = [&](int to) { while (done < to) { const int n = std::min(block, to - done); T->render(&l[done], &r[done], n); done += n; } };
+          static const int counts[] = {4, 1, 0, 2, 12, 3};
+          int turn = 0;
+          auto play_to = [&](int to) {
+              while (done < to) {
+                  if (change && !serial) T->set_threads(counts[turn++ % 6]);
+                  const int n = std::min(block, to - done); T->render(&l[done], &r[done], n); done += n;
+              }
+          };
           T->rnd = 11;
           for (int k = 0; k < 8; k++) T->midi_in(0x90, 48 + 3 * k, 100);
           play_to(SR / 2);
@@ -1800,17 +1809,17 @@ int selftest(Synth& S) {
           for (int block : {1, 7, 64, 250, 256, 1000}) { std::vector<float> got; if (play(false, block, noise, got) != owned || got != ref) same = false; }
           ck(noise ? "segments: with the unvoiced operators sounding too" : "segments: the loop in segments between ticks renders what the serial loop renders, whatever the block size", same);
       }
-#if defined(__linux__) && defined(__x86_64__)
-      if (S.voiceWorkers) {
-          for (int speed : {1, 3}) {
-              std::vector<float> ref, got;
-              const int owned = play(true, 512, true, ref, speed);
-              ck(speed == 1 ? "segments: Good lane groups match the serial loop with voice helpers"
-                            : "segments: Fastest channels match the serial loop with voice helpers",
-                 play(false, 512, true, got, speed) == owned && got == ref);
-          }
+      // Where the CPUs or the platform give no pool, these compare the one-thread loop with itself and still pass.
+      for (int speed : {0, 1, 3}) {
+          std::vector<float> ref, got, changed;
+          const int owned = play(true, 512, true, ref, speed);
+          const bool same = play(false, 512, true, got, speed, 4) == owned && got == ref;
+          const bool live = play(false, 512, true, changed, speed, 1, true) == owned && changed == ref;
+          ck(speed == 0 ? "segments: Full lane groups match the serial loop with voice helpers"
+             : speed == 1 ? "segments: Good lane groups match the serial loop with voice helpers"
+                          : "segments: Fastest channels match the serial loop with voice helpers", same);
+          ck("segments: the voice helpers' count changed between blocks leaves the output the serial loop's", live);
       }
-#endif
     }
 
     // Bandwidth register 0 freezes the unvoiced walk (cal::WALK_STEP): taken there inside a note it stands still, and the operator is the carrier alone at the level the walk stood at, a pure sine.

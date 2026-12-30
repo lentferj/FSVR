@@ -136,16 +136,31 @@ struct Synth::VoiceWorkers {
     Worker* active[maxThreads - 1];
     int activeCount = 0;
 
+    // The CPUs this process may run on (its affinity, which a launcher may have narrowed to one socket).
+    static int available() {
+        cpu_set_t cpus;
+        if (sched_getaffinity(0, sizeof(cpus), &cpus) == 0) return CPU_COUNT(&cpus);
+        return std::max(1, (int)std::thread::hardware_concurrency());
+    }
+
+    // What a request comes to: 0 is the CPUs available less one, kept free for the host and the system (both of
+    // two); otherwise the threads asked for, never more than the CPUs available or maxThreads. 1 means no pool.
+    static int resolve(int threads) {
+        const int cpus = available();
+        if (threads == 0) threads = cpus > 2 ? cpus - 1 : cpus;
+        return std::clamp(std::min(threads, cpus), 1, maxThreads);
+    }
+
     static int requestedThreads() {
         const char* setting = getenv("FSVR_THREADS");
         if (!setting) return 1;
         char* end;
         const long threads = std::strtol(setting, &end, 10);
         if (*end || threads < 2 || threads > maxThreads) return 1;
-        cpu_set_t cpus;
-        if (sched_getaffinity(0, sizeof(cpus), &cpus) == 0) return std::min((int)threads, CPU_COUNT(&cpus));
-        return (int)threads;
+        return resolve((int)threads);
     }
+
+    int count() const { return (int)workers.size() + 1; }
 
     explicit VoiceWorkers(int threads) {
         const int capacity = (MAX_CHAN + threads - 1) / threads + fsvr::tonegen::Group::WMAX - 1;
@@ -219,6 +234,43 @@ Synth::Synth() {
 }
 
 Synth::~Synth() = default;
+
+// Ours: the pool is built and the old one joined outside the engine's lock, so the audio thread waits only for a
+// pointer swap. Each helper works on its own snapshots, so one still finishing a cancelled item when its pool goes
+// touches nothing the engine reads. The output is the same at every count.
+void Synth::set_threads(int threads) {
+#if defined(__linux__) && defined(__x86_64__)
+    const int want = serialOnly ? 1 : VoiceWorkers::resolve(threads < 0 ? 1 : threads);
+    if (this->threads() == want) return;
+    std::unique_ptr<VoiceWorkers> pool;
+    if (want > 1) {
+        try { pool = std::make_unique<VoiceWorkers>(want); } catch (const std::system_error&) { return; }
+    }
+    {
+        std::lock_guard<std::mutex> lk(mtx);
+        std::swap(voiceWorkers, pool);
+    }
+#else
+    (void)threads;
+#endif
+}
+
+int Synth::threads() const {
+#if defined(__linux__) && defined(__x86_64__)
+    std::lock_guard<std::mutex> lk(mtx);
+    return voiceWorkers ? voiceWorkers->count() : 1;
+#else
+    return 1;
+#endif
+}
+
+int Synth::available_cores() {
+#if defined(__linux__) && defined(__x86_64__)
+    return VoiceWorkers::available();
+#else
+    return 0;
+#endif
+}
 
 void Synth::render(float* outL, float* outR, int frames) {
     std::lock_guard<std::mutex> lk(mtx);

@@ -1507,7 +1507,18 @@ int main() {
             u.set("opt.poly", 3);
             CHECK(u.until([&] { return has("\"poly\": 3"); }), "Settings.json did not follow Polyphony");
             u.set("opt.poly", 0);
+            // Multicore's toggle and its Cores reach Settings.json, and the engine says what it took
+            u.set("opt.multicore", 0);
+            u.click("pages/list/special/multicore");
+            CHECK(u.until([&] { return u.get("opt.multicore") == 1 && has("\"multicore\": 1"); }), "Settings.json did not follow Multicore");
+            u.set("opt.cores", 3);
+            CHECK(u.until([&] { return has("\"cores\": 3"); }), "Settings.json did not follow Cores");
+            CHECK(u.until([&] { const std::string i = u.data("opt.cores.info"); return i.find(" in use") != std::string::npos || i == "Linux x86-64 only"; }),
+                  "Multicore on showed \"%s\"", u.data("opt.cores.info").c_str());
             u.shot("options");
+            u.click("pages/list/special/multicore");
+            CHECK(u.until([&] { return u.get("opt.multicore") == 0 && has("\"multicore\": 0"); }), "Multicore did not turn off");
+            u.set("opt.cores", 0);
         }
 
         // ---- the operator panel: it picks the operator the operator page shows, and draws the engine's wave

@@ -1,7 +1,7 @@
 {
  "size": [
   740,
-  268
+  326
  ],
  "widgets": [
   {
@@ -11,7 +11,7 @@
     0,
     20,
     740,
-    248
+    306
    ],
    "layer": 0,
    "fill": {
@@ -516,6 +516,169 @@
     "text": "128",
     "font": "caption_grey_12",
     "align": "center",
+    "valign": "middle"
+   },
+   "pad": [
+    2,
+    0,
+    2,
+    0
+   ]
+  },
+  {
+   "type": "button",
+   "name": "multicore",
+   "rect": [
+    16,
+    266,
+    708,
+    18
+   ],
+   "fill": {
+    "image": "buttons/toggle_row"
+   },
+   "text": {
+    "text": "Render voices on several CPU cores",
+    "font": "caption_grey_12",
+    "valign": "middle"
+   },
+   "pad": [
+    8,
+    2,
+    2,
+    2
+   ],
+   "toggle": true,
+   "pressOffset": [
+    2,
+    2
+   ],
+   "param": "opt.multicore",
+   "tip": "Spreads the voices over several cores, the audio thread one of them. The sound is bit for bit the same; filters and effects stay on the audio thread. Linux only for now"
+  },
+  {
+   "type": "plate",
+   "name": "cores_label",
+   "rect": [
+    16,
+    296,
+    220,
+    18
+   ],
+   "fill": {
+    "colour": "@caption"
+   },
+   "text": {
+    "text": "Cores",
+    "font": "caption_grey_12",
+    "align": "left"
+   },
+   "pad": [
+    8,
+    2,
+    2,
+    2
+   ]
+  },
+  {
+   "type": "dropdown",
+   "name": "cores",
+   "rect": [
+    246,
+    296,
+    120,
+    18
+   ],
+   "layer": 4,
+   "fill": {
+    "image": "buttons/dropdown_small"
+   },
+   "text": {
+    "text": "",
+    "font": "value_dark_12",
+    "valign": "middle"
+   },
+   "pad": [
+    11,
+    2,
+    21,
+    2
+   ],
+   "pressOffset": [
+    2,
+    2
+   ],
+   "items": [
+    {
+     "label": "Auto",
+     "value": 0
+    },
+    {
+     "label": "2",
+     "value": 1
+    },
+    {
+     "label": "3",
+     "value": 2
+    },
+    {
+     "label": "4",
+     "value": 3
+    },
+    {
+     "label": "5",
+     "value": 4
+    },
+    {
+     "label": "6",
+     "value": 5
+    },
+    {
+     "label": "7",
+     "value": 6
+    },
+    {
+     "label": "8",
+     "value": 7
+    },
+    {
+     "label": "9",
+     "value": 8
+    },
+    {
+     "label": "10",
+     "value": 9
+    },
+    {
+     "label": "11",
+     "value": 10
+    },
+    {
+     "label": "12",
+     "value": 11
+    }
+   ],
+   "captionFromItem": true,
+   "param": "opt.cores",
+   "enableIf": {
+    "param": "opt.multicore",
+    "equals": 1
+   },
+   "tip": "How many cores render voices, the audio thread included. Auto leaves one of the CPUs FSVR may use for the host"
+  },
+  {
+   "type": "plate",
+   "name": "cores_info",
+   "rect": [
+    376,
+    296,
+    348,
+    18
+   ],
+   "text": {
+    "text": "{data:opt.cores.info|}",
+    "font": "caption_grey_12",
+    "align": "left",
     "valign": "middle"
    },
    "pad": [

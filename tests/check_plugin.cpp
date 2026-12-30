@@ -6,6 +6,7 @@
 //   build/<dir>/Release/check_plugin      (ctest runs it as "plugin")
 #include <hollow/hollow.h>
 #include "patchfile.h"
+#include "fsvr.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -1789,6 +1790,30 @@ int main() {
             for (int k = 0; k < 40; ++k) s.midi({0x90, (uint8_t)(36 + k), 100});
             s.run(4);
             CHECK(s.st->voices() == 80, "at 128 voices, forty keys of a two-part performance left %d channels playing, not 80", s.st->voices());
+        }
+        // Multicore (Options > Special) reaches the engine from Settings.json, and changing it while notes sound keeps
+        // them sounding. The output is the same at every count: the engine's self check and tests/abcheck.py hold that.
+        settings = "{\"multicore\": 1, \"cores\": 1}\n";
+        writeBytes(tmp / "Settings.json", std::vector<uint8_t>(settings.begin(), settings.end()));
+        {
+            Rig s;
+            CHECK(s.is("opt.multicore", 1) && s.is("opt.cores", 1), "Settings.json's Multicore did not reach the instance");
+            const int cpus = fsvr::Device::availableCores();
+            auto cpu = [](int n) { return std::to_string(n) + (n == 1 ? " CPU" : " CPUs"); };
+            auto inUse = [&](int n) { return !cpus ? std::string("Linux x86-64 only") : std::to_string(std::min(n, cpus)) + " of " + cpu(cpus) + " in use"; };
+            CHECK(s.until([&] { return s.data("opt.cores.info") == inUse(2); }), "two cores showed \"%s\", not \"%s\"", s.data("opt.cores.info").c_str(), inUse(2).c_str());
+            s.set("perf.program", 19);
+            CHECK(s.until([&] { return s.data("perf.name") == "Vox Morph"; }), "A020 did not load for the multicore check");
+            for (int k = 0; k < 16; ++k) s.midi({0x90, (uint8_t)(48 + k), 100});
+            s.run(8);
+            s.set("opt.cores", 5);
+            CHECK(s.until([&] { return s.data("opt.cores.info") == inUse(6); }), "six cores showed \"%s\", not \"%s\"", s.data("opt.cores.info").c_str(), inUse(6).c_str());
+            s.set("opt.multicore", 0);
+            const std::string alone = cpus ? cpu(cpus) + " available" : "Linux x86-64 only";
+            CHECK(s.until([&] { return s.data("opt.cores.info") == alone; }), "Multicore off showed \"%s\"", s.data("opt.cores.info").c_str());
+            s.peak = 0;
+            s.run(8);
+            CHECK(s.peak > 1e-4f && s.st->voices() == 32, "after the core count changed under sixteen keys the engine played %d channels, peak %g", s.st->voices(), s.peak);
         }
         settings = "{\"loadLast\": 1}\n";
         writeBytes(tmp / "Settings.json", std::vector<uint8_t>(settings.begin(), settings.end()));

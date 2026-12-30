@@ -37540,6 +37540,42 @@
   "host": false
  },
  {
+  "id": "opt.multicore",
+  "name": "Multicore",
+  "min": 0,
+  "max": 1,
+  "steps": 1,
+  "labels": [
+   "Off",
+   "On"
+  ],
+  "default": 0,
+  "host": false
+ },
+ {
+  "id": "opt.cores",
+  "name": "Cores",
+  "min": 0,
+  "max": 11,
+  "steps": 11,
+  "labels": [
+   "Auto",
+   "2",
+   "3",
+   "4",
+   "5",
+   "6",
+   "7",
+   "8",
+   "9",
+   "10",
+   "11",
+   "12"
+  ],
+  "default": 0,
+  "host": false
+ },
+ {
   "id": "op.1.v.phase.p1",
   "name": "P1 Op1 Phase",
   "min": 0,

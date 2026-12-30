@@ -478,6 +478,7 @@ public:
         lib.rescan(true);
         libraryError();
         readOptions();
+        applyThreads();
         fxLoad();
         // What the LCD and the browser name is what plays: the worker's first look loads the Init Patch (Options), else
         // that factory performance (A001), unless a session arrives first. The standalone's app brings back the state
@@ -654,11 +655,17 @@ private:
     // these keys, then "scale", the GUI scale a new window opens at
     static constexpr std::pair<const char*, const char*> kOptions[] = {
         {"keysTop", "gui.keys_top"}, {"egModern", "gui.eg_modern"}, {"loadLast", "opt.load_last"}, {"speed", "opt.speed"}, {"filter32", "opt.filter32"},
-        {"poly", "opt.poly"}};
+        {"poly", "opt.poly"}, {"multicore", "opt.multicore"}, {"cores", "opt.cores"}};
     static constexpr size_t kScale = sizeof kOptions / sizeof kOptions[0];
+    static size_t optionAt(std::string_view key) {
+        size_t k = 0;
+        while (k < kScale && key != kOptions[k].first) ++k;
+        return k;
+    }
     static constexpr int kPoly[4] = {32, 64, 96, 128};   // opt.poly's steps, the voices Device::setPolyphony gets
     double options[kScale + 1] = {};   // as Settings.json has them
-    int loadLast = -1, speed = -1, filter32 = -1, polyOpt = -1, masterVol = -1, fxBypass = -1;
+    int loadLast = -1, speed = -1, filter32 = -1, polyOpt = -1, masterVol = -1, fxBypass = -1, multicore = -1, cores = -1;
+    int threadsSent = -2;              // the worker's: the count Device::setThreads last had (-2 none yet)
     int speedSent = -1, filter32Sent = -1, polySent = -1, fxBypassSent = 0, panicSent = 0;   // the audio thread's: the speed, filter voices, polyphony, bypass and panic the engine has
     double gainSent = -1;                                    // and the Master Volume it has
     bool standalone = st.data("live.standalone") == "1";   // the format layer says so before we start
@@ -746,6 +753,7 @@ private:
         }
         perfCategory = P("perf.category"); edited = P("gui.edited"); saveBank = P("save.bank");
         loadLast = P("opt.load_last"); speed = P("opt.speed"); filter32 = P("opt.filter32"); polyOpt = P("opt.poly"); masterVol = P("master.volume"); fxBypass = P("fx.bypass");
+        multicore = P("opt.multicore"); cores = P("opt.cores");
         itemCategory = P("item.category"); itemReadonly = P("item.readonly"); itemKind = P("item.kind"); bankReadonly = P("bank.readonly");
         browseMark = P("browse.mark");
         browseBank = P("browse.bank"); browseAll = P("browse.all"); browseCategory = P("browse.category"); browsePerf = P("browse.perf"); browseFseq = P("browse.fseq");
@@ -1072,6 +1080,7 @@ private:
                 libraryError();
             }
             if (n % 10 == 0) watchOptions();
+            applyThreads();
             {
                 std::lock_guard<std::mutex> g(ctl);
                 starClicks();
@@ -2197,6 +2206,13 @@ private:
     void readOptions() {
         for (size_t k = 0; k < kScale; ++k) options[k] = P(kOptions[k].second) >= 0 ? st.def((size_t)P(kOptions[k].second)).def : 0;
         options[kScale] = 1;
+        // FSVR_THREADS, as a launcher may set it for the instances it starts, is Multicore's default: Settings.json's
+        // choice, once the Options page has saved one, comes over it.
+        if (const char* t = std::getenv("FSVR_THREADS")) {
+            char* end;
+            const long n = std::strtol(t, &end, 10);
+            if (!*end && n >= 2 && n <= 12) options[optionAt("multicore")] = 1, options[optionAt("cores")] = (double)(n - 1);
+        }
         std::vector<uint8_t> raw;
         Json j;
         if (readFile(optionsFile("Settings.json"), raw) && hollow::parseJson(std::string(raw.begin(), raw.end()), j))
@@ -2210,6 +2226,21 @@ private:
     void applyOptions() {
         for (size_t k = 0; k < kScale; ++k) put(P(kOptions[k].second), options[k]);
         st.setData("opt.init_name", initName());
+    }
+
+    // Options > Multicore: the threads the engine renders voices on, the audio thread included (Device::setThreads).
+    // Off is the audio thread alone, Auto (cores 0) the CPUs FSVR may run on less one, otherwise cores + 1 threads.
+    // Here and never in process(): it starts and joins threads. The engine's output is the same at every count.
+    void applyThreads() {
+        if (multicore < 0 || cores < 0) return;
+        const int n = (int)std::lround(get(cores)), want = get(multicore) != 0 ? (n <= 0 ? 0 : n + 1) : 1;
+        if (want == threadsSent) return;
+        threadsSent = want;
+        dev.setThreads(want);
+        const int cpus = fsvr::Device::availableCores(), used = dev.threads();
+        st.setData("opt.cores.info", !cpus ? std::string("Linux x86-64 only")
+                                    : want != 1 ? std::to_string(used) + " of " + std::to_string(cpus) + (cpus == 1 ? " CPU" : " CPUs") + " in use"
+                                                : std::to_string(cpus) + (cpus == 1 ? " CPU" : " CPUs") + " available");
     }
 
     // Worker, a few times a second: an option or the window's scale changed here, so Settings.json follows.
