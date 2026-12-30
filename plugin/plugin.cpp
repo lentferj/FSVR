@@ -478,6 +478,7 @@ public:
         lib.rescan(true);
         libraryError();
         readOptions();
+        coreChoices();
         applyThreads();
         fxLoad();
         // What the LCD and the browser name is what plays: the worker's first look loads the Init Patch (Options), else
@@ -2231,16 +2232,31 @@ private:
     // Options > Multicore: the threads the engine renders voices on, the audio thread included (Device::setThreads).
     // Off is the audio thread alone, Auto (cores 0) the CPUs FSVR may run on less one, otherwise cores + 1 threads.
     // Here and never in process(): it starts and joins threads. The engine's output is the same at every count.
+    // Cores offers only what this process can use: Auto with the count it takes, then 2 up to the CPUs FSVR may run on.
+    // A count saved on a machine with more of them comes down to the most this one has, so the choice shown is what runs.
+    // Both read-outs are live text data: never saved with a session, and published again whenever a session's load
+    // has cleared them, which it does to all text data.
+    std::string coreItems, coreInfo;   // the worker's: what the two read-outs should say
+
+    void coreChoices() {
+        const int cpus = std::min(fsvr::Device::availableCores(), 12);
+        coreItems = "Auto (" + std::to_string(fsvr::Device::autoThreads()) + ")\n";
+        for (int n = 2; n <= cpus; ++n) coreItems += std::to_string(n) + "\n";
+    }
+
     void applyThreads() {
         if (multicore < 0 || cores < 0) return;
+        if (const int most = std::max(std::min(fsvr::Device::availableCores(), 12) - 1, 0); get(cores) > most) st.set((size_t)cores, most);
         const int n = (int)std::lround(get(cores)), want = get(multicore) != 0 ? (n <= 0 ? 0 : n + 1) : 1;
-        if (want == threadsSent) return;
-        threadsSent = want;
-        dev.setThreads(want);
-        const int cpus = fsvr::Device::availableCores(), used = dev.threads();
-        st.setData("opt.cores.info", !cpus ? std::string("Linux x86-64 only")
-                                    : want != 1 ? std::to_string(used) + " of " + std::to_string(cpus) + (cpus == 1 ? " CPU" : " CPUs") + " in use"
-                                                : std::to_string(cpus) + (cpus == 1 ? " CPU" : " CPUs") + " available");
+        if (want != threadsSent) {
+            threadsSent = want;
+            dev.setThreads(want);
+            const int cpus = fsvr::Device::availableCores(), used = dev.threads();
+            const std::string of = std::to_string(cpus) + (cpus == 1 ? " CPU" : " CPUs");
+            coreInfo = !cpus ? std::string("Linux x86-64 only") : want != 1 ? std::to_string(used) + " of " + of + " in use" : of + " available";
+        }
+        for (auto [key, text] : {std::pair<const char*, const std::string*>{"live.opt.cores.items", &coreItems}, {"live.opt.cores.info", &coreInfo}})
+            if (st.data(key) != *text) st.setData(key, *text);
     }
 
     // Worker, a few times a second: an option or the window's scale changed here, so Settings.json follows.

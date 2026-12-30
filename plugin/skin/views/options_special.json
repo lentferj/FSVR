@@ -608,63 +608,14 @@
     2,
     2
    ],
-   "items": [
-    {
-     "label": "Auto",
-     "value": 0
-    },
-    {
-     "label": "2",
-     "value": 1
-    },
-    {
-     "label": "3",
-     "value": 2
-    },
-    {
-     "label": "4",
-     "value": 3
-    },
-    {
-     "label": "5",
-     "value": 4
-    },
-    {
-     "label": "6",
-     "value": 5
-    },
-    {
-     "label": "7",
-     "value": 6
-    },
-    {
-     "label": "8",
-     "value": 7
-    },
-    {
-     "label": "9",
-     "value": 8
-    },
-    {
-     "label": "10",
-     "value": 9
-    },
-    {
-     "label": "11",
-     "value": 10
-    },
-    {
-     "label": "12",
-     "value": 11
-    }
-   ],
    "captionFromItem": true,
    "param": "opt.cores",
    "enableIf": {
     "param": "opt.multicore",
     "equals": 1
    },
-   "tip": "How many cores render voices, the audio thread included. Auto leaves one of the CPUs FSVR may use for the host"
+   "tip": "How many cores render voices, the audio thread included. The list stops at the CPUs FSVR may use; Auto leaves one of them for the host",
+   "itemsData": "live.opt.cores.items"
   },
   {
    "type": "plate",
@@ -676,7 +627,7 @@
     18
    ],
    "text": {
-    "text": "{data:opt.cores.info|}",
+    "text": "{data:live.opt.cores.info|}",
     "font": "caption_grey_12",
     "align": "left",
     "valign": "middle"

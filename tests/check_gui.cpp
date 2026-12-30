@@ -1511,10 +1511,10 @@ int main() {
             u.set("opt.multicore", 0);
             u.click("pages/list/special/multicore");
             CHECK(u.until([&] { return u.get("opt.multicore") == 1 && has("\"multicore\": 1"); }), "Settings.json did not follow Multicore");
-            u.set("opt.cores", 3);
-            CHECK(u.until([&] { return has("\"cores\": 3"); }), "Settings.json did not follow Cores");
-            CHECK(u.until([&] { const std::string i = u.data("opt.cores.info"); return i.find(" in use") != std::string::npos || i == "Linux x86-64 only"; }),
-                  "Multicore on showed \"%s\"", u.data("opt.cores.info").c_str());
+            u.set("opt.cores", 1);
+            CHECK(u.until([&] { return has("\"cores\": 1"); }), "Settings.json did not follow Cores");
+            CHECK(u.until([&] { const std::string i = u.data("live.opt.cores.info"); return i.find(" in use") != std::string::npos || i == "Linux x86-64 only"; }),
+                  "Multicore on showed \"%s\"", u.data("live.opt.cores.info").c_str());
             u.shot("options");
             u.click("pages/list/special/multicore");
             CHECK(u.until([&] { return u.get("opt.multicore") == 0 && has("\"multicore\": 0"); }), "Multicore did not turn off");

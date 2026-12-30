@@ -1801,19 +1801,35 @@ int main() {
             const int cpus = fsvr::Device::availableCores();
             auto cpu = [](int n) { return std::to_string(n) + (n == 1 ? " CPU" : " CPUs"); };
             auto inUse = [&](int n) { return !cpus ? std::string("Linux x86-64 only") : std::to_string(std::min(n, cpus)) + " of " + cpu(cpus) + " in use"; };
-            CHECK(s.until([&] { return s.data("opt.cores.info") == inUse(2); }), "two cores showed \"%s\", not \"%s\"", s.data("opt.cores.info").c_str(), inUse(2).c_str());
+            CHECK(s.until([&] { return s.data("live.opt.cores.info") == inUse(2); }), "two cores showed \"%s\", not \"%s\"", s.data("live.opt.cores.info").c_str(), inUse(2).c_str());
+            // Cores lists Auto with what it takes, then 2 up to the CPUs available, and nothing this process cannot use
+            const int most = std::min(cpus, 12);
+            std::string items = "Auto (" + std::to_string(fsvr::Device::autoThreads()) + ")\n";
+            for (int n = 2; n <= most; ++n) items += std::to_string(n) + "\n";
+            CHECK(s.data("live.opt.cores.items") == items, "Cores listed \"%s\"", s.data("live.opt.cores.items").c_str());
+            s.set("opt.cores", 11);
+            CHECK(s.until([&] { return s.is("opt.cores", std::max(most - 1, 0)); }), "Cores at 12 stayed at %g with %d CPUs available", s.get("opt.cores"), cpus);
+            s.set("perf.bank", 0);   // the factory's, not the Init Patch an earlier case left, which the worker has loaded by now
             s.set("perf.program", 19);
-            CHECK(s.until([&] { return s.data("perf.name") == "Vox Morph"; }), "A020 did not load for the multicore check");
+            CHECK(s.until([&] { return s.data("perf.name") == "Vox Morph"; }), "A020 did not load for the multicore check (\"%s\")", s.data("perf.name").c_str());
             for (int k = 0; k < 16; ++k) s.midi({0x90, (uint8_t)(48 + k), 100});
             s.run(8);
             s.set("opt.cores", 5);
-            CHECK(s.until([&] { return s.data("opt.cores.info") == inUse(6); }), "six cores showed \"%s\", not \"%s\"", s.data("opt.cores.info").c_str(), inUse(6).c_str());
+            CHECK(s.until([&] { return s.data("live.opt.cores.info") == inUse(6); }), "six cores showed \"%s\", not \"%s\"", s.data("live.opt.cores.info").c_str(), inUse(6).c_str());
             s.set("opt.multicore", 0);
             const std::string alone = cpus ? cpu(cpus) + " available" : "Linux x86-64 only";
-            CHECK(s.until([&] { return s.data("opt.cores.info") == alone; }), "Multicore off showed \"%s\"", s.data("opt.cores.info").c_str());
+            CHECK(s.until([&] { return s.data("live.opt.cores.info") == alone; }), "Multicore off showed \"%s\"", s.data("live.opt.cores.info").c_str());
             s.peak = 0;
             s.run(8);
             CHECK(s.peak > 1e-4f && s.st->voices() == 32, "after the core count changed under sixteen keys the engine played %d channels, peak %g", s.st->voices(), s.peak);
+            // A session leaves both read-outs out, and loading one, which clears every text data, brings them back. A load
+            // puts the options back as Settings.json has them, so the test waits for the file to have Multicore off.
+            CHECK(s.until([&] { return bytes(tmp / "Settings.json").find("\"multicore\": 0") != std::string::npos; }), "Settings.json did not follow Multicore off");
+            const std::string session = s.st->save();
+            CHECK(session.find("live.opt.cores") == std::string::npos, "the Cores read-outs went into the session");
+            s.st->load(session);
+            CHECK(s.until([&] { return s.data("live.opt.cores.items") == items && s.data("live.opt.cores.info") == alone; }),
+                  "after a session's load Cores listed \"%s\" and showed \"%s\"", s.data("live.opt.cores.items").c_str(), s.data("live.opt.cores.info").c_str());
         }
         settings = "{\"loadLast\": 1}\n";
         writeBytes(tmp / "Settings.json", std::vector<uint8_t>(settings.begin(), settings.end()));
