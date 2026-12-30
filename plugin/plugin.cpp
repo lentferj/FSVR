@@ -658,11 +658,6 @@ private:
         {"keysTop", "gui.keys_top"}, {"egModern", "gui.eg_modern"}, {"loadLast", "opt.load_last"}, {"speed", "opt.speed"}, {"filter32", "opt.filter32"},
         {"poly", "opt.poly"}, {"multicore", "opt.multicore"}, {"cores", "opt.cores"}};
     static constexpr size_t kScale = sizeof kOptions / sizeof kOptions[0];
-    static size_t optionAt(std::string_view key) {
-        size_t k = 0;
-        while (k < kScale && key != kOptions[k].first) ++k;
-        return k;
-    }
     static constexpr int kPoly[4] = {32, 64, 96, 128};   // opt.poly's steps, the voices Device::setPolyphony gets
     double options[kScale + 1] = {};   // as Settings.json has them
     int loadLast = -1, speed = -1, filter32 = -1, polyOpt = -1, masterVol = -1, fxBypass = -1, multicore = -1, cores = -1;
@@ -2207,13 +2202,6 @@ private:
     void readOptions() {
         for (size_t k = 0; k < kScale; ++k) options[k] = P(kOptions[k].second) >= 0 ? st.def((size_t)P(kOptions[k].second)).def : 0;
         options[kScale] = 1;
-        // FSVR_THREADS, as a launcher may set it for the instances it starts, is Multicore's default: Settings.json's
-        // choice, once the Options page has saved one, comes over it.
-        if (const char* t = std::getenv("FSVR_THREADS")) {
-            char* end;
-            const long n = std::strtol(t, &end, 10);
-            if (!*end && n >= 2 && n <= 12) options[optionAt("multicore")] = 1, options[optionAt("cores")] = (double)(n - 1);
-        }
         std::vector<uint8_t> raw;
         Json j;
         if (readFile(optionsFile("Settings.json"), raw) && hollow::parseJson(std::string(raw.begin(), raw.end()), j))
@@ -2230,7 +2218,8 @@ private:
     }
 
     // Options > Multicore: the threads the engine renders voices on, the audio thread included (Device::setThreads).
-    // Off is the audio thread alone, Auto (cores 0) the CPUs FSVR may run on less one, otherwise cores + 1 threads.
+    // Off, the default, is the audio thread alone, whatever FSVR_THREADS gave the engine as it was built. On, Auto
+    // (cores 0) is the CPUs FSVR may run on less one, otherwise cores + 1 threads.
     // Here and never in process(): it starts and joins threads. The engine's output is the same at every count.
     // Cores offers only what this process can use: Auto with the count it takes, then 2 up to the CPUs FSVR may run on.
     // A count saved on a machine with more of them comes down to the most this one has, so the choice shown is what runs.

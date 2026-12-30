@@ -1793,6 +1793,13 @@ int main() {
         }
         // Multicore (Options > Special) reaches the engine from Settings.json, and changing it while notes sound keeps
         // them sounding. The output is the same at every count: the engine's self check and tests/abcheck.py hold that.
+        {
+            Rig s;   // Settings.json without a choice: off, whatever FSVR_THREADS the tests run under
+            const int cpus = fsvr::Device::availableCores();
+            const std::string alone = cpus ? std::to_string(cpus) + (cpus == 1 ? " CPU" : " CPUs") + " available" : "Linux x86-64 only";
+            CHECK(s.is("opt.multicore", 0) && s.until([&] { return s.data("live.opt.cores.info") == alone; }),
+                  "with no choice saved Multicore was %g, showing \"%s\"", s.get("opt.multicore"), s.data("live.opt.cores.info").c_str());
+        }
         settings = "{\"multicore\": 1, \"cores\": 1}\n";
         writeBytes(tmp / "Settings.json", std::vector<uint8_t>(settings.begin(), settings.end()));
         {
