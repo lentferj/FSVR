@@ -114,6 +114,20 @@ The thread count is opt-in on Linux x86-64 and counts the audio thread. It defau
 - The audio thread accepts only completed results; it renders any unfinished work from the original channel state. It never waits for a helper, and a late result cannot overwrite the live state. The mix still sums channels in the original order, and the filters and effects still run on the audio thread. There is no added buffer.
 - Shared tone-generator tables initialize once, before use, so creating another synth cannot rewrite tables while a helper is reading them. The per-sample reference (`FSVR_RENDER=serial`) stays on the calling thread.
 
+### Platforms: Linux x86-64 now, what Windows and macOS need
+
+The pool is built on Linux x86-64 only (`#if defined(__linux__) && defined(__x86_64__)` in `src/engine/render.cpp` and `synth.h`). Everywhere else `Device::setThreads` does nothing, `Device::availableCores` returns 0, the Options page says "Linux x86-64 only", and FSVR renders on the audio thread exactly as before. The way the work is split (snapshots, lane groups, the mix order, never waiting for a helper) is platform-independent; three pieces of `Synth::VoiceWorkers` are not:
+
+| Piece | Linux x86-64 now | Windows | macOS (Apple silicon and Intel) |
+|---|---|---|---|
+| Waking a helper | POSIX unnamed semaphore (`sem_init`, `sem_wait`, `sem_post`) | `std::counting_semaphore` (C++20), or a Win32 semaphore | `std::counting_semaphore` (C++20) or `dispatch_semaphore`; macOS does not implement unnamed POSIX semaphores, `sem_init` fails |
+| The CPUs the process may use | `sched_getaffinity` | `GetProcessAffinityMask`, counting the set bits (one processor group of up to 64 CPUs) | no affinity masks: `std::thread::hardware_concurrency()`, or `sysctlbyname("hw.perflevel0.physicalcpu")` to count performance cores on Apple silicon |
+| The helper's floating-point mode | the audio thread's MXCSR read with `_mm_getcsr` and set on the helper with `_mm_setcsr` (flush to zero, denormals are zero) | the same on x86-64 (MSVC has the same intrinsics) | x86-64 slice: the same; arm64 slice: FPCR, read and written as `tuning::NoDenormals` does (the FZ bit) |
+
+So a port is: replace the semaphore with `std::counting_semaphore` everywhere (which needs `fsvrLib`, whose `render.cpp` this is, raised from C++17 to C++20 as `vop3host` and the kernels already are; a `std::mutex` with a `std::condition_variable` works in C++17 instead), add the two CPU counts, carry FPCR instead of MXCSR on arm64, widen the `#if` guards to the platforms covered, and link the thread library each needs (CMake's `Threads::Threads` is linked on Linux only now, `CMakeLists.txt`). The macOS build is universal, so both slices must compile and be checked.
+
+What has to be run before it ships on those platforms, since none of it can be run on Linux: CTest with Multicore on and off (`FSVR_THREADS=6`, which `engine`'s self check uses to run the helpers against the per-sample reference with the count changed between blocks), `tests/abcheck.py --tier A` against a one-thread render, and the plug-in in a host there, where the audio thread's priority and the scheduler differ: on macOS the helpers may need to join the host's audio workgroup (`os_workgroup`) to be scheduled in time, and on Windows MMCSS (`AvSetMmThreadCharacteristics`, "Pro Audio") for the same reason. Without that a helper is an ordinary thread; the audio thread still never waits for it, so a late helper costs time, not a dropout of its own.
+
 ### Verification
 
 The checks distinguish **bit-identical renders** from **real-time performance**:
