@@ -2218,8 +2218,8 @@ private:
     }
 
     // Options > Multicore: the threads the engine renders voices on, the audio thread included (Device::setThreads).
-    // Off, the default, is the audio thread alone, whatever FSVR_THREADS gave the engine as it was built. On, Auto
-    // (cores 0) is the CPUs FSVR may run on less one, otherwise cores + 1 threads.
+    // Off, the default, is the audio thread alone. On, Auto (cores 0) is the CPUs FSVR may run on less one,
+    // otherwise cores + 1 threads.
     // Here and never in process(): it starts and joins threads. The engine's output is the same at every count.
     // Cores offers only what this process can use: Auto with the count it takes, then 2 up to the CPUs FSVR may run on.
     // A count saved on a machine with more of them comes down to the most this one has, so the choice shown is what runs.

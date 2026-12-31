@@ -5,6 +5,7 @@
 //                  [-n note] [-n2 note] [-cc num=val] [-mono time] [-d secs] -w out.wav
 //
 // The same renders fsvr_console.exe does, minus the console, so the render regression in tests/regress.py runs anywhere rather than only on Windows. -f writes 32-bit float; without it the output is 16-bit.
+// FSVR_THREADS=2..12 renders the voices over that many threads, the output the same at every count.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -64,6 +65,13 @@ int main(int argc, char** argv) {
     dev.setGain(gain);
     dev.setFilterPoly32(fsvr); dev.setBend14(fsvr); dev.setCutoffGlide(fsvr);
     if (poly) dev.setPolyphony(poly);
+    // FSVR_THREADS=2..12: the voices over that many threads (Device::setThreads), so tests/abcheck.py can hold a
+    // render at any count to the one-thread render. Unset, or where the engine has no pool, the calling thread alone.
+    if (const char* t = getenv("FSVR_THREADS")) {
+        char* end;
+        const long n = strtol(t, &end, 10);
+        if (!*end && n >= 2 && n <= 12) dev.setThreads((int)n);
+    }
     if (perfIdx >= 0 && !(factory ? fsvr_factory::performance(dev, blobs, perfIdx) : dev.loadRomPerformance(perfIdx))) { printf("-P needs -r or -factory\n"); return 1; }
     if (syx) {
         FILE* f = fopen(syx, "rb"); if (!f) { printf("cannot open %s\n", syx); return 1; }

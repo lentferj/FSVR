@@ -50,7 +50,7 @@ public:
     // 0 the CPUs this process may run on less one, otherwise the number, never more than those CPUs or 12. The
     // filters, effects and mix stay on the audio thread, and the output is bit-identical at every count. Linux
     // x86-64 only; elsewhere it does nothing. It builds and joins threads: call it from any thread but the audio
-    // thread. FSVR_THREADS gives the count a new Device starts with.
+    // thread. A new Device renders on the audio thread alone.
     void setThreads(int threads);
     int threads() const;                       // the threads rendering voices now, 1 for the audio thread alone
     static int availableCores();               // the CPUs this process may run on, 0 where setThreads does nothing

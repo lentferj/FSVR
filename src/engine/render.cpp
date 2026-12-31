@@ -151,15 +151,6 @@ struct Synth::VoiceWorkers {
         return std::clamp(std::min(threads, cpus), 1, maxThreads);
     }
 
-    static int requestedThreads() {
-        const char* setting = getenv("FSVR_THREADS");
-        if (!setting) return 1;
-        char* end;
-        const long threads = std::strtol(setting, &end, 10);
-        if (*end || threads < 2 || threads > maxThreads) return 1;
-        return resolve((int)threads);
-    }
-
     int count() const { return (int)workers.size() + 1; }
 
     explicit VoiceWorkers(int threads) {
@@ -226,11 +217,8 @@ Synth::Synth() {
     for (int c = 0; c < NCHAN; c++) seed_unvoiced(ch[c], c);
     fx_load((uint8_t*)&perf);
     if (const char* r = getenv("FSVR_RENDER")) serialOnly = !strcmp(r, "serial");
-#if defined(__linux__) && defined(__x86_64__)
-    if (const int threads = VoiceWorkers::requestedThreads(); !serialOnly && threads > 1) {
-        try { voiceWorkers = std::make_unique<VoiceWorkers>(threads); } catch (const std::system_error&) {}
-    }
-#endif
+    // A new engine renders on the calling thread alone: the plug-in, the tools and the self check each choose
+    // their count with set_threads, so constructing one never starts threads.
 }
 
 Synth::~Synth() = default;
