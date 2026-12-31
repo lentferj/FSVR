@@ -47,10 +47,10 @@ public:
     // effects. A switch crossfades over 8 ms. Call it from the audio thread, between process calls.
     void setFxBypass(bool on);
     // Ours: the voices rendered over this many threads, the audio thread included: 1 is the audio thread alone,
-    // 0 the CPUs this process may run on less one, otherwise the number, never more than those CPUs or 12. The
-    // filters, effects and mix stay on the audio thread, and the output is bit-identical at every count. Linux
-    // x86-64 only; elsewhere it does nothing. It builds and joins threads: call it from any thread but the audio
-    // thread. A new Device renders on the audio thread alone.
+    // 0 the CPUs this process may run on less one (all of them where there are one or two), otherwise the number,
+    // never more than those CPUs or 12. A new Device renders on the audio thread alone. The filters, effects and
+    // mix stay on the audio thread, and the output is bit-identical at every count. Linux x86-64 only; elsewhere it
+    // does nothing. It builds and joins threads: call it from any thread but the audio thread.
     void setThreads(int threads);
     int threads() const;                       // the threads rendering voices now, 1 for the audio thread alone
     static int availableCores();               // the CPUs this process may run on, 0 where setThreads does nothing

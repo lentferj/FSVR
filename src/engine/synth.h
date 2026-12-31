@@ -103,7 +103,7 @@ struct Synth {
     std::unique_ptr<VoiceWorkers> voiceWorkers;
 #endif
     // Ours: the voices over this many threads, the audio thread included (render.cpp). 1 is none (a new Synth's),
-    // 0 the CPUs available less one. Builds and joins threads, so never the audio thread.
+    // 0 the CPUs available less one, or all of them on one or two. Builds and joins threads, so never the audio thread.
     void set_threads(int threads);
     int threads() const;
     static int available_cores();               // 0 where the engine has no pool (anything but Linux x86-64)

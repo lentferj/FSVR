@@ -614,7 +614,7 @@
     "param": "opt.multicore",
     "equals": 1
    },
-   "tip": "How many cores render voices, the audio thread included. The list stops at the CPUs FSVR may use; Auto leaves one of them for the host",
+   "tip": "How many cores render voices, the audio thread included. The list stops at the CPUs FSVR may use; Auto leaves one of them for the host where there are more than two",
    "itemsData": "live.opt.cores.items"
   },
   {

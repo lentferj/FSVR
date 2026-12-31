@@ -143,8 +143,9 @@ struct Synth::VoiceWorkers {
         return std::max(1, (int)std::thread::hardware_concurrency());
     }
 
-    // What a request comes to: 0 is the CPUs available less one, kept free for the host and the system (both of
-    // two); otherwise the threads asked for, never more than the CPUs available or maxThreads. 1 means no pool.
+    // What a request comes to: 0 is the CPUs available less one, kept for the host and the system, or all of them
+    // where there are only one or two; otherwise the threads asked for, never more than the CPUs available or
+    // maxThreads. 1 means no pool.
     static int resolve(int threads) {
         const int cpus = available();
         if (threads == 0) threads = cpus > 2 ? cpus - 1 : cpus;
@@ -176,10 +177,10 @@ struct Synth::VoiceWorkers {
         for (int i = 0; i < jobs; ++i) {
             const int worker = i % (activeCount + 1) - 1;
             if (worker < 0) continue;
-            const int start = i * width;
-            const int lanes = std::min(width, size - start);
-            if (active[worker]->assign(s, order + start, lanes))
-                for (int l = 0; l < lanes; ++l) assigned[order[start + l]] = true;
+            const int first = i * width;
+            const int lanes = std::min(width, size - first);
+            if (active[worker]->assign(s, order + first, lanes))
+                for (int l = 0; l < lanes; ++l) assigned[order[first + l]] = true;
         }
         for (int i = 0; i < activeCount; ++i) active[i]->start();
     }
