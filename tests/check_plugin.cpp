@@ -1804,8 +1804,10 @@ int main() {
         writeBytes(tmp / "Settings.json", std::vector<uint8_t>(settings.begin(), settings.end()));
         {
             Rig s;
-            CHECK(s.is("opt.multicore", 1) && s.is("opt.cores", 1), "Settings.json's Multicore did not reach the instance");
+            // Cores 1 is two threads; where the process has one CPU, or the engine no pool (cpus 0), it comes back to Auto
             const int cpus = fsvr::Device::availableCores();
+            CHECK(s.is("opt.multicore", 1) && s.until([&] { return s.is("opt.cores", cpus >= 2 ? 1 : 0); }),
+                  "Settings.json's Multicore did not reach the instance: Multicore %g, Cores %g", s.get("opt.multicore"), s.get("opt.cores"));
             auto cpu = [](int n) { return std::to_string(n) + (n == 1 ? " CPU" : " CPUs"); };
             auto inUse = [&](int n) { return !cpus ? std::string("Linux x86-64 only") : std::to_string(std::min(n, cpus)) + " of " + cpu(cpus) + " in use"; };
             CHECK(s.until([&] { return s.data("live.opt.cores.info") == inUse(2); }), "two cores showed \"%s\", not \"%s\"", s.data("live.opt.cores.info").c_str(), inUse(2).c_str());

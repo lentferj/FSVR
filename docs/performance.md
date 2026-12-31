@@ -138,6 +138,7 @@ The checks distinguish **bit-identical renders** from **real-time performance**:
 | Same-preset float hashes | On the same build, one and six threads produced matching hashes of both stereo channels of Laughing at **each** setting: Full, Good, Fast, and Fastest. The test used recurring 12-note chords with FX on. The Fastest core-count sweep likewise matched at every tested count, with FX on and bypassed compared separately. |
 | CTest | All eight checks: `engine`, `engine-sse2`, `dsp`, `dsp-sse2`, `isa`, `skin`, `plugin`, and `gui`. The engine self-check compares four helper threads to the per-sample reference through release tails, voice stealing and edits, at Full, Good and Fastest, and again with the count changed before every block (4, 1, Auto, 2, 12, 3). DSP checks pin the existing filter and effect output. `plugin` reads Multicore from Settings.json and changes the count under sixteen held keys; `gui` drives the toggle and Cores into Settings.json. |
 | `tests/regress.py --factory`, `tests/check_formant.py`, `tests/check_presets.py` | The render fingerprints, formant checks, and bundled preset data checks passed. |
+| A build with `-DFSVR_NO_VOICE_POOL` | The path Windows and macOS take, compiled and run on Linux: no pool is built, CTest passes 8/8, the Options page says "Linux x86-64 only", and `FSVR_THREADS=6` leaves `fsvr_render` on one thread, Tier A against the original engine. |
 | Live Linux VST3 | Element under tuslauncher loaded the six-thread build on one socket. Laughing played at Full with FX on; ordinary presets at their original release settings kept up at 32-voice polyphony in the live test. |
 
 To repeat the portable checks on Linux, initialize the `synp` submodule and build the VST3 and test targets. The original source baseline for this branch is `a362d93`:
@@ -155,6 +156,10 @@ ctest --test-dir build/voice-validation --output-on-failure
 FSVR_THREADS=6 python3 tests/regress.py --factory
 python3 tests/check_formant.py
 python3 tests/check_presets.py
+# the path without a pool, as Windows and macOS build it, in a build directory of its own
+cmake -S . -B build/no-pool -DFSVR_BUILD_PLUGIN=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=-DFSVR_NO_VOICE_POOL
+cmake --build build/no-pool --target fsvr_render engine_selftest dsp_check check_plugin check_gui
+ctest --test-dir build/no-pool --output-on-failure
 ```
 
 ### Performance results

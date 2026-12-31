@@ -14,6 +14,7 @@
 #include <hollow/hollow.h>
 #include "core/core.h"
 #include "display/display.h"
+#include "fsvr.h"
 #include <map>
 #include <cctype>
 #include <algorithm>
@@ -1511,8 +1512,10 @@ int main() {
             u.set("opt.multicore", 0);
             u.click("pages/list/special/multicore");
             CHECK(u.until([&] { return u.get("opt.multicore") == 1 && has("\"multicore\": 1"); }), "Settings.json did not follow Multicore");
+            // Two cores where the process may use two CPUs; with one, Cores lists Auto alone and comes back to it
+            const std::string cores = fsvr::Device::availableCores() >= 2 ? "\"cores\": 1" : "\"cores\": 0";
             u.set("opt.cores", 1);
-            CHECK(u.until([&] { return has("\"cores\": 1"); }), "Settings.json did not follow Cores");
+            CHECK(u.until([&] { return has(cores.c_str()); }), "Settings.json did not follow Cores to %s", cores.c_str());
             CHECK(u.until([&] { const std::string i = u.data("live.opt.cores.info"); return i.find(" in use") != std::string::npos || i == "Linux x86-64 only"; }),
                   "Multicore on showed \"%s\"", u.data("live.opt.cores.info").c_str());
             u.shot("options");

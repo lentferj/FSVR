@@ -31,6 +31,15 @@
 #include "effects/effects.h"
 #include "filters/filter.h"
 
+// Ours: the voice threads (render.cpp, Synth::set_threads) exist on Linux x86-64 only so far; docs/performance.md
+// (Platforms) says what the others need. FSVR_NO_VOICE_POOL builds them out here too, to check the other platforms'
+// path on Linux.
+#if defined(__linux__) && defined(__x86_64__) && !defined(FSVR_NO_VOICE_POOL)
+#define FSVR_VOICE_POOL 1
+#else
+#define FSVR_VOICE_POOL 0
+#endif
+
 struct Synth {
     // Ours (docs/Differences.md, more than 32 voices): the engine holds MAX_CHAN channels and allocates nchan of them, the FS1R's NCHAN by default. Device::setPolyphony asks for poly and the next render latches it (filter_latch), which stops every note. Whatever walks the channels walks chans(), the nchan in use.
     static constexpr int MAX_CHAN = 128;
@@ -98,7 +107,7 @@ struct Synth {
     static const int SEG_MAX = 256;            // a segment is at most a tick's 249.6 samples
     bool serialOnly = false;
     double chanOut[MAX_CHAN][SEG_MAX];
-#if defined(__linux__) && defined(__x86_64__)
+#if FSVR_VOICE_POOL
     struct VoiceWorkers;
     std::unique_ptr<VoiceWorkers> voiceWorkers;
 #endif

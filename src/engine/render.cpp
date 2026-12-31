@@ -1,7 +1,7 @@
 // engine/render.cpp - the sample loop: channels, filter voices, part buses, effects.
 #include "engine/synth.h"
 
-#if defined(__linux__) && defined(__x86_64__)
+#if FSVR_VOICE_POOL
 #include <atomic>
 #include <cerrno>
 #include <sched.h>
@@ -228,7 +228,7 @@ Synth::~Synth() = default;
 // pointer swap. Each helper works on its own snapshots, so one still finishing a cancelled item when its pool goes
 // touches nothing the engine reads. The output is the same at every count.
 void Synth::set_threads(int threads) {
-#if defined(__linux__) && defined(__x86_64__)
+#if FSVR_VOICE_POOL
     const int want = serialOnly ? 1 : VoiceWorkers::resolve(threads < 0 ? 1 : threads);
     if (this->threads() == want) return;
     std::unique_ptr<VoiceWorkers> pool;
@@ -245,7 +245,7 @@ void Synth::set_threads(int threads) {
 }
 
 int Synth::threads() const {
-#if defined(__linux__) && defined(__x86_64__)
+#if FSVR_VOICE_POOL
     std::lock_guard<std::mutex> lk(mtx);
     return voiceWorkers ? voiceWorkers->count() : 1;
 #else
@@ -254,7 +254,7 @@ int Synth::threads() const {
 }
 
 int Synth::available_cores() {
-#if defined(__linux__) && defined(__x86_64__)
+#if FSVR_VOICE_POOL
     return VoiceWorkers::available();
 #else
     return 0;
@@ -262,7 +262,7 @@ int Synth::available_cores() {
 }
 
 int Synth::auto_threads() {
-#if defined(__linux__) && defined(__x86_64__)
+#if FSVR_VOICE_POOL
     return VoiceWorkers::resolve(0);
 #else
     return 1;
@@ -310,7 +310,7 @@ void Synth::render_segment(float* outL, float* outR, int n, const Sends& s) {
     int until[MAX_CHAN] = {};                  // the sample a channel rendered up to; 0 for one that was not active
     bool done[MAX_CHAN] = {};
     const auto* kernel = egDecimation == 1 ? &fsvr::tg_kernels() : nullptr;
-#if defined(__linux__) && defined(__x86_64__)
+#if FSVR_VOICE_POOL
     auto* helpers = voiceWorkers.get();
 #else
     constexpr bool helpers = false;
@@ -345,7 +345,7 @@ void Synth::render_segment(float* outL, float* outR, int n, const Sends& s) {
             done[c] = true;
         }
     };
-#if defined(__linux__) && defined(__x86_64__)
+#if FSVR_VOICE_POOL
     if (helpers) helpers->start(*this, n, order, count, kernel, done);
 #endif
     if (kernel) {
@@ -353,7 +353,7 @@ void Synth::render_segment(float* outL, float* outR, int n, const Sends& s) {
             if (!done[order[i]]) renderWork(order + i, std::min(kernel->lanes, count - i));
     }
     for (int c = 0; c < nchan; c++) if (!done[c]) renderChannel(c);
-#if defined(__linux__) && defined(__x86_64__)
+#if FSVR_VOICE_POOL
     if (helpers) helpers->finish(*this, n, until, busy, renderWork);
 #endif
     if (groupSounded) std::fill_n(busy, n, true);
